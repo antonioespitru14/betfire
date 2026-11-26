@@ -352,7 +352,11 @@ function viewJoin(){
   const f=el("form",{class:"slip"}, el("h2",{},"Únete a la porra"), el("p",{class:"note"},"Elige el nombre con el que te verán tus amigos en el ranking."), el("label",{class:"f",for:"join-name"},"Nombre",inp), el("div",{},el("button",{class:"btn accent",type:"submit"},"Entrar")));
   f.addEventListener("submit",async e=>{ e.preventDefault(); const n=inp.value.trim(); if(!n){toast("Escribe un nombre");return;}
     if(Object.entries(S.members).some(([id,m])=>id!==S.uid&&(m.name||"").toLowerCase()===n.toLowerCase())){toast("Ese nombre ya está cogido");return;}
-    await write(d=>d.set({name:n,joinedAt:Date.now(),questions:{},votes:{}}),`¡Bienvenido, ${n}!`); });
+    const btn=f.querySelector("button[type=submit]"); btn.disabled=true; btn.textContent="Entrando…";
+    if(document.activeElement) document.activeElement.blur();
+    const ok=await write(d=>d.set({name:n,joinedAt:Date.now(),questions:{},votes:{}}),`¡Bienvenido, ${n}!`);
+    if(!ok){ btn.disabled=false; btn.textContent="Entrar"; }
+    render(); });
   return f;
 }
 
@@ -535,7 +539,7 @@ else {
     subs.push(onSnapshot(doc(fs,"ruleta","main"),snap=>{ const d=snap.exists()?snap.data():null; S.ruletaNames=(d&&Array.isArray(d.names))?d.names.filter(x=>typeof x==="string"):[]; if(S.ruletaUpdate) S.ruletaUpdate(S.ruletaNames); },()=>{}));
     if(S.isOwner) subs.push(onSnapshot(collection(fs,"access"),snap=>{ const a={}; for(const d of snap.docs) a[d.id]=d.data(); S.requests=a; softRender(); },()=>{}));
   }
-  function softRender(){ const ae=document.activeElement; if(ae && ae.id && (ae.id.startsWith("q-")||ae.id==="join-name"||ae.id==="edit-name"||ae.id==="ruleta-name")) { renderCounts(); return; } render(); }
+  function softRender(){ const ae=document.activeElement; if(ae && ae.id && (ae.id.startsWith("q-")||ae.id==="edit-name"||ae.id==="ruleta-name")) { renderCounts(); return; } render(); }
   onAuthStateChanged(auth,(u)=>{
     stop(); S.ruletaNode=null; S.ruletaUpdate=null; S.ruletaNames=[]; S.members={}; S.loaded=false; S.readOnly=false; S.pending=null; S.membersOn=false; S.isOwner=false; S.access=undefined; S.ownerKnown=false; S.hasOwner=false; S.requests={};
     if(!u){ S.authed=false; S.uid=null; render(); return; }
