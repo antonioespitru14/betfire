@@ -1,0 +1,34 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function dentro() { return request.auth != null; }
+    function hayAdmin() { return exists(/databases/$(database)/documents/admin/owner); }
+    function esAdmin() { return dentro() && hayAdmin() && get(/databases/$(database)/documents/admin/owner).data.uid == request.auth.uid; }
+    function aceptado() {
+      return esAdmin() || (dentro()
+        && exists(/databases/$(database)/documents/access/$(request.auth.uid))
+        && get(/databases/$(database)/documents/access/$(request.auth.uid)).data.status == "approved");
+    }
+
+    // Administrador: lo reclama la primera cuenta que pulsa «Ser el administrador».
+    match /admin/owner {
+      allow read: if dentro();
+      allow create: if dentro() && !hayAdmin() && request.resource.data.uid == request.auth.uid;
+    }
+    // Solicitudes de acceso: cada uno crea la suya como pendiente; solo el administrador acepta o rechaza.
+    match /access/{uid} {
+      allow read: if dentro() && (request.auth.uid == uid || esAdmin());
+      allow create: if dentro() && request.auth.uid == uid && request.resource.data.status == "pending";
+      allow update, delete: if esAdmin();
+    }
+    // Ruleta común (y futuras funciones de la ruleta): solo los aceptados.
+    match /ruleta/{id} {
+      allow read, write: if aceptado();
+    }
+    // La porra: solo la ven los aceptados, y cada uno escribe solo su propio documento.
+    match /members/{uid} {
+      allow read: if aceptado();
+      allow write: if aceptado() && request.auth.uid == uid;
+    }
+  }
+}
