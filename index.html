@@ -501,7 +501,7 @@ document.querySelector("#tabs").addEventListener("click",e=>{ const b=e.target.c
 render();
 /* ---------- boot (Firebase: Google sign-in + Firestore + lista de admitidos) ---------- */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, onAuthStateChanged, signOut, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { initializeAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut, indexedDBLocalPersistence, browserLocalPersistence, browserPopupRedirectResolver } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, collection, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* Configuración pública de Firebase (no es una contraseña; la seguridad la ponen las reglas de firestore.rules) */
@@ -517,8 +517,10 @@ const firebaseConfig = {
 
 if(firebaseConfig.apiKey==="PEGA_AQUI"){ S.configMissing=true; render(); }
 else {
-  const app=initializeApp(firebaseConfig); const auth=getAuth(app); const fs=getFirestore(app);
-  setPersistence(auth, browserLocalPersistence).catch(()=>{});
+  const app=initializeApp(firebaseConfig); const fs=getFirestore(app);
+  /* Sesión permanente en este dispositivo hasta pulsar «Salir» (IndexedDB y, si no se puede, localStorage). */
+  const auth=initializeAuth(app,{ persistence:[indexedDBLocalPersistence, browserLocalPersistence], popupRedirectResolver: browserPopupRedirectResolver });
+  getRedirectResult(auth).catch(e=>{ if(e&&e.code) toast("No se pudo iniciar sesión: "+e.code); });
   const provider=new GoogleAuthProvider(); provider.setCustomParameters({prompt:"select_account"});
   S.login=async()=>{ try{ await signInWithPopup(auth,provider); }catch(e){ if(e&&(e.code==="auth/popup-blocked"||e.code==="auth/operation-not-supported-in-this-environment")) signInWithRedirect(auth,provider); else if(e&&e.code!=="auth/popup-closed-by-user"&&e.code!=="auth/cancelled-popup-request") toast("No se pudo iniciar sesión: "+(e.code||"error")); } };
   S.logout=()=>signOut(auth);
@@ -540,7 +542,7 @@ else {
     if(S.isOwner) subs.push(onSnapshot(collection(fs,"access"),snap=>{ const a={}; for(const d of snap.docs) a[d.id]=d.data(); S.requests=a; softRender(); },()=>{}));
   }
   function softRender(){ const ae=document.activeElement; if(ae && ae.id && (ae.id.startsWith("q-")||ae.id==="edit-name"||ae.id==="ruleta-name")) { renderCounts(); return; } render(); }
-  onAuthStateChanged(auth,(u)=>{
+  (auth.authStateReady ? auth.authStateReady() : Promise.resolve()).catch(()=>{}).then(()=>onAuthStateChanged(auth,(u)=>{
     stop(); S.ruletaNode=null; S.ruletaUpdate=null; S.ruletaNames=[]; S.members={}; S.loaded=false; S.readOnly=false; S.pending=null; S.membersOn=false; S.isOwner=false; S.access=undefined; S.ownerKnown=false; S.hasOwner=false; S.requests={};
     if(!u){ S.authed=false; S.uid=null; render(); return; }
     S.authed=true; S.uid=u.uid; S.prefill=u.displayName||""; S.email=u.email||"";
@@ -553,7 +555,7 @@ else {
       S.access = snap.exists()? snap.data() : null;
       if(S.access && S.access.status==="approved") startMembers(); else render();
     },()=>{ S.access=null; render(); }));
-  });
+  }));
 }
 function ownerTab(){ const t=$("#tab-acceso"); if(!t) return; t.hidden=!S.isOwner; const n=Object.values(S.requests||{}).filter(r=>r.status==="pending").length; $("#c-acceso").textContent=n||""; }
 function renderCounts(){ const qs=allQuestions(); $("#c-votar").textContent=qs.filter(q=>status(q)==="open").length||""; $("#c-resolver").textContent=qs.filter(q=>status(q)==="closed").length||""; }
