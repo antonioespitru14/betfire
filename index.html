@@ -111,6 +111,10 @@ tr.isme td{background:var(--accent-soft)}
 .chip{display:inline-flex;align-items:center;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:4px 4px 4px 12px;font-size:14px;max-width:100%;overflow-wrap:anywhere}
 .chip button{border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:13px;padding:2px 6px;border-radius:999px}
 .chip button:hover{color:var(--accent)}
+.auction{font:700 22px/1.3 var(--display);background:var(--accent-soft);border-radius:12px;padding:12px 14px}
+.auction b{color:var(--accent)}
+.pick{display:inline-flex;align-items:center;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:14px;cursor:pointer}
+.game td{white-space:normal}
 @media (prefers-reduced-motion: reduce){*{transition:none!important}}
 </style>
 
@@ -366,8 +370,9 @@ function viewRuleta(){
   let names=(S.ruletaNames||[]).slice();
   const save=()=>{ S.saveRuleta && S.saveRuleta(names.slice()); };
   let remote=null;
-  S.ruletaUpdate=(arr)=>{ if(spinning){ remote=arr; return; } names=arr.slice(); renderChips(); draw(); };
+  S.ruletaUpdate=(arr)=>{ if(spinning){ remote=arr; return; } names=arr.slice(); renderGame(); };
   let angle=0, spinning=false;
+  const wheel=()=>{ if(S.game&&S.game.status==="active"){ const taken=new Set((S.game.assignments||[]).map(a=>a.name)); return names.filter(n=>!taken.has(n)); } return names; };
   const cv=el("canvas",{width:"640",height:"640",class:"wheel","aria-label":"Ruleta"});
   const result=el("div",{class:"spin-result","aria-live":"polite"});
   const chips=el("div",{class:"chips"});
@@ -377,7 +382,7 @@ function viewRuleta(){
   function draw(){
     const ctx=cv.getContext("2d"), W=cv.width, R=W/2-8, cx=W/2, cy=W/2;
     ctx.clearRect(0,0,W,W);
-    const n=names.length;
+    const list=wheel(); const n=list.length;
     if(!n){ ctx.fillStyle=getComputedStyle(document.body).getPropertyValue("--line")||"#ccc"; ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.fill(); return; }
     const seg=Math.PI*2/n;
     for(let i=0;i<n;i++){
@@ -387,7 +392,7 @@ function viewRuleta(){
       ctx.strokeStyle="rgba(255,255,255,.7)"; ctx.lineWidth=3; ctx.stroke();
       ctx.save(); ctx.translate(cx,cy); ctx.rotate(a0+seg/2); ctx.textAlign="right"; ctx.textBaseline="middle";
       ctx.fillStyle="#1d1830"; const fs=Math.max(16,Math.min(34,320/n+10)); ctx.font=`700 ${fs}px Inter, system-ui, sans-serif`;
-      let t=names[i]; while(ctx.measureText(t).width>R-70 && t.length>2) t=t.slice(0,-2)+"…";
+      let t=list[i]; while(ctx.measureText(t).width>R-70 && t.length>2) t=t.slice(0,-2)+"…";
       ctx.fillText(t,R-24,0); ctx.restore();
     }
     ctx.beginPath(); ctx.arc(cx,cy,34,0,Math.PI*2); ctx.fillStyle="#1d1830"; ctx.fill();
@@ -395,12 +400,14 @@ function viewRuleta(){
   }
   function renderChips(){
     chips.replaceChildren(...names.map((nm,i)=>el("span",{class:"chip"},nm, el("button",{type:"button","aria-label":"Quitar "+nm,onclick:()=>{ if(spinning) return; names.splice(i,1); save(); renderChips(); draw(); }},"✕"))));
-    spinBtn.disabled=names.length<2;
+    const g=S.game&&S.game.status==="active";
+    spinBtn.disabled = spinning || (g ? (!S.isOwner || !!S.game.current || wheel().length<1) : names.length<2);
   }
   function add(){ const v=inp.value.trim(); if(!v) return; if(names.length>=40){toast("Máximo 40 nombres");return;} names.push(v); inp.value=""; save(); renderChips(); draw(); inp.focus(); }
   spinBtn.addEventListener("click",()=>{
-    if(spinning||names.length<2) return; spinning=true; spinBtn.disabled=true; result.textContent="Girando…";
-    const n=names.length, seg=Math.PI*2/n, win=Math.floor(Math.random()*n);
+    const list=wheel(); const inGame=S.game&&S.game.status==="active";
+    if(spinning||list.length<(inGame?1:2)) return; spinning=true; spinBtn.disabled=true; result.textContent="Girando…";
+    const n=list.length, seg=Math.PI*2/n, win=Math.floor(Math.random()*n);
     // pointer is at the top: segment win's centre must end at angle 0 (top)
     const jitter=(Math.random()-.5)*seg*.7;
     let target=-(win*seg+seg/2)+jitter; const base=angle%(Math.PI*2);
@@ -408,21 +415,92 @@ function viewRuleta(){
     const from=angle, dur=matchMedia("(prefers-reduced-motion: reduce)").matches?600:4500, t0=performance.now();
     const ease=t=>1-Math.pow(1-t,4);
     (function step(now){ const t=Math.min(1,(now-t0)/dur); angle=from+(target-from)*ease(t); draw();
-      if(t<1) requestAnimationFrame(step); else { spinning=false; if(remote){ const r=remote; remote=null; S.ruletaUpdate(r); } spinBtn.disabled=names.length<2; result.replaceChildren("Le toca a ", el("b",{},names[win]), " 🔥"); } })(t0);
+      if(t<1) requestAnimationFrame(step); else { spinning=false; if(remote){ const r=remote; remote=null; S.ruletaUpdate(r); } const picked=list[win]; result.replaceChildren(inGame?"Se subasta ":"Le toca a ", el("b",{},picked), " 🔥");
+        if(inGame && S.isOwner && S.game && S.game.status==="active"){ const ng=structuredClone(S.game); ng.current=picked; S.saveGame(ng); }
+        renderChips(); } })(t0);
   });
   inp.addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); add(); } });
+  /* ---------- partida de subasta ---------- */
+  const gamePanel=el("div",{class:"stack game"});
+  const gActive=()=>S.game&&S.game.status==="active";
+  const pName=(uid)=>(S.game&&S.game.players&&S.game.players[uid]&&S.game.players[uid].name)||nameOf(uid);
+  let confirmEnd=false;
+  function renderGame(){
+    const g=S.game; const parts=[];
+    const table=(gg)=>{
+      const order=Object.keys(gg.players||{}).sort((a,b)=>(gg.players[b].cabras-gg.players[a].cabras)||pName(a).localeCompare(pName(b)));
+      const won=(uid)=>(gg.assignments||[]).filter(a=>a.uid===uid);
+      const tb=el("tbody",{},...order.map(uid=>el("tr",{class:uid===S.uid?"isme":""},
+        el("td",{},pName(uid)), el("td",{class:"num"},gg.players[uid].cabras),
+        el("td",{style:"white-space:normal"}, won(uid).length? won(uid).map(a=>`${a.name} (${a.price})`).join(", ") : "—"))));
+      return el("div",{class:"tablewrap"}, el("table",{}, el("thead",{},el("tr",{},el("th",{},"Jugador"),el("th",{class:"num"},"Cabras 🐐"),el("th",{},"Se ha llevado"))), tb));
+    };
+    if(gActive()){
+      const left=wheel().length;
+      parts.push(el("h3",{style:"margin:8px 0 0"},`Partida en marcha · quedan ${left} ${left===1?"nombre":"nombres"}`));
+      if(g.current) parts.push(el("div",{class:"auction"},"Se subasta: ",el("b",{},g.current)));
+      else parts.push(el("p",{class:"note"}, S.isOwner? "Gira la ruleta para sacar el siguiente nombre." : "Esperando a que el administrador gire la ruleta."));
+      if(S.isOwner && g.current){
+        const sel=el("select",{id:"g-winner","aria-label":"Quién se lo lleva"}, el("option",{value:""},"¿Quién se lo lleva?"),
+          ...Object.keys(g.players).map(uid=>el("option",{value:uid},`${pName(uid)} (${g.players[uid].cabras} 🐐)`)));
+        const price=el("input",{type:"number",id:"g-price",min:"0",step:"1",inputmode:"numeric",placeholder:"Cabras",style:"width:110px"});
+        parts.push(el("div",{class:"row"}, el("div",{style:"flex:1;min-width:160px"},sel), price,
+          el("button",{class:"btn accent small",type:"button",onclick:()=>{
+            const uid=sel.value, p=Number(price.value);
+            if(!uid){toast("Elige quién se lo lleva");return;}
+            if(price.value===""||!Number.isInteger(p)||p<0){toast("Pon cuántas cabras ha pagado");return;}
+            if(p>g.players[uid].cabras){toast(`${pName(uid)} solo tiene ${g.players[uid].cabras} cabras`);return;}
+            const ng=structuredClone(g); ng.players[uid].cabras-=p; ng.assignments=[...(ng.assignments||[]),{name:g.current,uid,price:p,at:Date.now()}]; ng.current=null;
+            S.saveGame(ng,`${g.current} para ${pName(uid)} por ${p} 🐐`);
+          }},"Adjudicar")),
+          el("div",{}, el("button",{class:"btn ghost small",type:"button",onclick:()=>{ const ng=structuredClone(g); ng.current=null; S.saveGame(ng,"Nombre devuelto a la ruleta"); }},"Devolver a la ruleta")));
+      }
+      parts.push(table(g));
+      if(S.isOwner){
+        const ctrl=el("div",{class:"row"});
+        if((g.assignments||[]).length) ctrl.append(el("button",{class:"btn ghost small",type:"button",onclick:()=>{
+          const ng=structuredClone(g); const last=ng.assignments.pop(); if(ng.players[last.uid]) ng.players[last.uid].cabras+=last.price; ng.current=last.name; S.saveGame(ng,"Última adjudicación deshecha"); }},"Deshacer la última"));
+        if(confirmEnd) ctrl.append(el("span",{class:"confirm"},"¿Terminar la partida?", el("button",{class:"btn small accent",type:"button",onclick:()=>{ confirmEnd=false; const ng=structuredClone(g); ng.status="finished"; ng.current=null; ng.endedAt=Date.now(); S.saveGame(ng,"Partida terminada"); }},"Sí, terminar"), el("button",{class:"btn small ghost",type:"button",onclick:()=>{confirmEnd=false;renderGame();}},"Cancelar")));
+        else ctrl.append(el("button",{class:"btn ghost small",type:"button",onclick:()=>{confirmEnd=true;renderGame();}},"Terminar partida"));
+        parts.push(ctrl);
+      }
+    } else {
+      if(g && g.status==="finished"){ parts.push(el("h3",{style:"margin:8px 0 0"},"Última partida"), table(g)); }
+      if(S.isOwner){
+        const ids=Object.keys(S.members||{});
+        const boxes=ids.map(uid=>el("label",{class:"pick"}, el("input",{type:"checkbox",value:uid,checked:true}), " ", nameOf(uid)));
+        const start=el("input",{type:"number",id:"g-start",min:"1",step:"1",value:"20",inputmode:"numeric",style:"width:90px"});
+        parts.push(el("h3",{style:"margin:8px 0 0"},"Nueva partida"),
+          ids.length? el("div",{class:"chips"},...boxes) : el("p",{class:"note"},"Aún no se ha unido nadie a la porra. Los jugadores salen de quien ha entrado y puesto su nombre."),
+          el("div",{class:"row"}, el("label",{class:"note",for:"g-start"},"Cabras por jugador"), start,
+            el("button",{class:"btn accent small",type:"button",onclick:()=>{
+              const sel=boxes.map(b=>b.querySelector("input")).filter(i=>i.checked).map(i=>i.value);
+              const c=Number(start.value);
+              if(sel.length<2){toast("Elige al menos 2 jugadores");return;}
+              if(!Number.isInteger(c)||c<1){toast("Las cabras tienen que ser un número entero");return;}
+              if(names.length<1){toast("Añade nombres a la ruleta primero");return;}
+              const players={}; for(const uid of sel) players[uid]={name:nameOf(uid),cabras:c};
+              S.saveGame({status:"active",createdAt:Date.now(),startCabras:c,players,assignments:[],current:null},"¡Partida creada!");
+            }},"Empezar partida")));
+      } else if(!g) parts.push(el("p",{class:"note"},"No hay ninguna partida en marcha. El administrador puede crear una."));
+    }
+    gamePanel.replaceChildren(...parts);
+    draw(); renderChips();
+  }
+  S.renderGame=renderGame;
   const node=el("div",{class:"ruleta"},
     el("div",{class:"wheel-box"}, el("div",{class:"pointer"}), cv),
     el("div",{class:"stack",style:"min-width:0"},
       el("h2",{},"Cuantas cabras... 👅"),
-      el("p",{class:"note"},"Pon los nombres que quieras y gírala. No tiene nada que ver con la porra. La lista es común para todo el grupo y se queda guardada."),
+      el("p",{class:"note"},"Pon los nombres que quieras y gírala. No tiene nada que ver con la porra. La lista es común para todo el grupo y se queda guardada. En una partida, cada nombre que sale se subasta con cabras 🐐."),
       result,
       spinBtn,
+      gamePanel,
       el("div",{class:"optrow"}, inp, el("button",{class:"btn small",type:"button",onclick:add},"Añadir")),
       chips,
       el("div",{}, el("button",{class:"btn ghost small",type:"button",onclick:()=>{ if(spinning) return; names=[]; save(); renderChips(); draw(); result.textContent=""; }},"Vaciar lista"))
     ));
-  renderChips(); draw();
+  renderGame();
   S.ruletaNode=node; return node;
 }
 
@@ -526,6 +604,7 @@ else {
   S.logout=()=>signOut(auth);
   S.db={ doc:(p)=>{ const ref=doc(fs,"members",p.split("/")[1]); return { update:(d)=>setDoc(ref,d,{merge:true}), set:(d)=>setDoc(ref,d) }; } };
   S.saveRuleta=async(arr)=>{ try{ await setDoc(doc(fs,"ruleta","main"),{names:arr,updatedAt:Date.now(),by:S.uid}); }catch(e){ toast("No se pudo guardar la lista."); } };
+  S.saveGame=async(g,msg)=>{ try{ await setDoc(doc(fs,"ruleta","partida"),g); if(msg) toast(msg); }catch(e){ toast(e&&e.code==="permission-denied"?"Solo el administrador puede cambiar la partida.":"No se pudo guardar la partida."); } };
   S.claimAdmin=async()=>{ try{ await setDoc(doc(fs,"admin","owner"),{uid:S.uid,at:Date.now()}); toast("Ahora eres el administrador"); }catch(e){ toast("No se pudo: ya hay un administrador."); } };
   S.requestAccess=async()=>{ try{ await setDoc(doc(fs,"access",S.uid),{name:S.prefill||"",email:S.email||"",status:"pending",requestedAt:Date.now()}); }catch(e){ toast("No se pudo enviar la solicitud."); } };
   S.setAccess=async(uid,status)=>{ try{ await setDoc(doc(fs,"access",uid),{status,decidedAt:Date.now()},{merge:true}); toast(status==="approved"?"Aceptado":status==="rejected"?"Rechazado":"Hecho"); }catch(e){ toast("No se pudo guardar."); } };
@@ -538,12 +617,13 @@ else {
       const m={}; for(const d of snap.docs){ const x=d.data(); if(x) m[d.id]=x; }
       S.members=m; clearTimeout(timer); S.offline=false; S.loaded=true; softRender();
     }, err=>{ clearTimeout(timer); S.loaded=true; render(); toast(err&&err.code==="permission-denied"?"Sin permiso para ver la porra.":"Se perdió la conexión. Recarga la página."); }));
+    subs.push(onSnapshot(doc(fs,"ruleta","partida"),snap=>{ S.game=snap.exists()?snap.data():null; if(S.renderGame) S.renderGame(); },()=>{}));
     subs.push(onSnapshot(doc(fs,"ruleta","main"),snap=>{ const d=snap.exists()?snap.data():null; S.ruletaNames=(d&&Array.isArray(d.names))?d.names.filter(x=>typeof x==="string"):[]; if(S.ruletaUpdate) S.ruletaUpdate(S.ruletaNames); },()=>{}));
     if(S.isOwner) subs.push(onSnapshot(collection(fs,"access"),snap=>{ const a={}; for(const d of snap.docs) a[d.id]=d.data(); S.requests=a; softRender(); },()=>{}));
   }
   function softRender(){ const ae=document.activeElement; if(ae && ae.id && (ae.id.startsWith("q-")||ae.id==="edit-name"||ae.id==="ruleta-name")) { renderCounts(); return; } render(); }
   (auth.authStateReady ? auth.authStateReady() : Promise.resolve()).catch(()=>{}).then(()=>onAuthStateChanged(auth,(u)=>{
-    stop(); S.ruletaNode=null; S.ruletaUpdate=null; S.ruletaNames=[]; S.members={}; S.loaded=false; S.readOnly=false; S.pending=null; S.membersOn=false; S.isOwner=false; S.access=undefined; S.ownerKnown=false; S.hasOwner=false; S.requests={};
+    stop(); S.ruletaNode=null; S.ruletaUpdate=null; S.renderGame=null; S.game=null; S.ruletaNames=[]; S.members={}; S.loaded=false; S.readOnly=false; S.pending=null; S.membersOn=false; S.isOwner=false; S.access=undefined; S.ownerKnown=false; S.hasOwner=false; S.requests={};
     if(!u){ S.authed=false; S.uid=null; render(); return; }
     S.authed=true; S.uid=u.uid; S.prefill=u.displayName||""; S.email=u.email||"";
     render();

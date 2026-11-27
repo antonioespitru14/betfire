@@ -23,7 +23,9 @@ service cloud.firestore {
     }
     // Ruleta común (y futuras funciones de la ruleta): solo los aceptados.
     match /ruleta/{id} {
-      allow read, write: if aceptado();
+      allow read: if aceptado();
+      // La lista de nombres la puede tocar cualquiera; la partida de subasta, solo el administrador.
+      allow write: if aceptado() && (id == "main" || esAdmin());
     }
     // La porra: solo la ven los aceptados, y cada uno escribe solo su propio documento.
     match /members/{uid} {
