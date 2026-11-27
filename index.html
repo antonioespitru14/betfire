@@ -426,6 +426,7 @@ function viewRuleta(){
   const pName=(uid)=>(S.game&&S.game.players&&S.game.players[uid]&&S.game.players[uid].name)||nameOf(uid);
   let confirmEnd=false;
   function renderGame(){
+    const ae=document.activeElement; if(ae&&ae.id&&ae.id.startsWith("g-score-")&&S.ruletaNode&&S.ruletaNode.contains(ae)){ draw(); renderChips(); return; }
     const g=S.game; const parts=[];
     const table=(gg)=>{
       const order=Object.keys(gg.players||{}).sort((a,b)=>(gg.players[b].cabras-gg.players[a].cabras)||pName(a).localeCompare(pName(b)));
@@ -434,6 +435,27 @@ function viewRuleta(){
         el("td",{},pName(uid)), el("td",{class:"num"},gg.players[uid].cabras),
         el("td",{style:"white-space:normal"}, won(uid).length? won(uid).map(a=>`${a.name} (${a.price})`).join(", ") : "—"))));
       return el("div",{class:"tablewrap"}, el("table",{}, el("thead",{},el("tr",{},el("th",{},"Jugador"),el("th",{class:"num"},"Cabras 🐐"),el("th",{},"Se ha llevado"))), tb));
+    };
+    const scoreSection=(gg)=>{
+      const as=gg.assignments||[]; if(!as.length) return [];
+      const sc=gg.scores||{};
+      const out=[el("h3",{style:"margin:14px 0 0"},"Puntuación por equipos")];
+      if(S.isOwner){
+        const inputs=as.map((a,i)=>el("input",{type:"text",id:"g-score-"+i,inputmode:"decimal",value:sc[a.name]!=null?String(sc[a.name]):"",placeholder:"Puntos",style:"width:100px"}));
+        out.push(el("div",{class:"stack",style:"gap:6px"},...as.map((a,i)=>el("div",{class:"row",style:"justify-content:space-between"},
+          el("span",{style:"min-width:0;overflow-wrap:anywhere"}, el("b",{},a.name), el("span",{class:"note"},` · ${pName(a.uid)}`)), inputs[i]))),
+          el("div",{}, el("button",{class:"btn accent small",type:"button",onclick:()=>{
+            const ns={}; for(let i=0;i<as.length;i++){ const v=inputs[i].value.trim(); if(v==="") continue; const x=Number(v.replace(",",".")); if(!Number.isFinite(x)){toast(`Puntos no válidos para ${as[i].name}`);return;} ns[as[i].name]=x; }
+            const ng=structuredClone(gg); ng.scores=ns; S.saveGame(ng,"Puntos guardados");
+          }},"Guardar puntos")));
+      }
+      const teams=Object.keys(gg.players||{}).map(uid=>{ const mine=as.filter(a=>a.uid===uid); const total=mine.reduce((t,a)=>t+(Number(sc[a.name])||0),0); const scored=mine.filter(a=>sc[a.name]!=null).length; return {uid,n:mine.length,total,avg:mine.length?total/mine.length:0,scored}; })
+        .sort((a,b)=>b.total-a.total||b.avg-a.avg);
+      const pending=as.filter(a=>sc[a.name]==null).length;
+      out.push(el("div",{class:"tablewrap"}, el("table",{}, el("thead",{},el("tr",{},el("th",{},"#"),el("th",{},"Equipo"),el("th",{class:"num"},"Nombres"),el("th",{class:"num"},"Total"),el("th",{class:"num"},"Media"))),
+        el("tbody",{},...teams.map((t,i)=>el("tr",{class:(i===0&&t.total>0?"lead ":"")+(t.uid===S.uid?"isme":"")}, el("td",{class:"pos"},i+1), el("td",{},pName(t.uid)), el("td",{class:"num"},t.n), el("td",{class:"num"},fmt(t.total)), el("td",{class:"num"},t.n?fmt(t.avg):"—")))))));
+      out.push(el("p",{class:"note"}, `Media = puntos totales ÷ número de nombres del equipo.${pending?` Faltan ${pending} ${pending===1?"nombre":"nombres"} por puntuar (cuentan como 0).`:""}`));
+      return out;
     };
     if(gActive()){
       const left=wheel().length;
@@ -455,7 +477,7 @@ function viewRuleta(){
           }},"Adjudicar")),
           el("div",{}, el("button",{class:"btn ghost small",type:"button",onclick:()=>{ const ng=structuredClone(g); ng.current=null; S.saveGame(ng,"Nombre devuelto a la ruleta"); }},"Devolver a la ruleta")));
       }
-      parts.push(table(g));
+      parts.push(table(g), ...scoreSection(g));
       if(S.isOwner){
         const ctrl=el("div",{class:"row"});
         if((g.assignments||[]).length) ctrl.append(el("button",{class:"btn ghost small",type:"button",onclick:()=>{
@@ -465,7 +487,7 @@ function viewRuleta(){
         parts.push(ctrl);
       }
     } else {
-      if(g && g.status==="finished"){ parts.push(el("h3",{style:"margin:8px 0 0"},"Última partida"), table(g)); }
+      if(g && g.status==="finished"){ parts.push(el("h3",{style:"margin:8px 0 0"},"Última partida"), table(g), ...scoreSection(g)); }
       if(S.isOwner){
         const ids=Object.keys(S.members||{});
         const boxes=ids.map(uid=>el("label",{class:"pick"}, el("input",{type:"checkbox",value:uid,checked:true}), " ", nameOf(uid)));
